@@ -3,9 +3,10 @@
 !/.github
 !/.editorconfig
 !*.nest
+!*.r3
 !/src
 !/assets
 !/README.md
 !/LICENSE
-!/ci-test.r3
 !/fish.png
+*/gen-*
