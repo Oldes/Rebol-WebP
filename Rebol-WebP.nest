@@ -3,173 +3,231 @@
 ;-  (/uOu\)  https://github.com/Siskin-framework/Builder/                       
 ;-===="="=======================================================================
 
-github: @libwebp
+;-      For: https://github.com/Oldes/Rebol-WebP
+;-------------------------------------------------------------------------------
+needs: [siskin 0.23.0]
 
-version: 1.4.0
+github: webmproject/libwebp /v1.5.0
 
 compiler: clang
-arch:     x64
-optimize: 2
+version: 1.5.0
 
 ;define: USE_TRACES
-define: UNICODE
-define: _UNICODE
 
 ;- options common for all Rebol extensions ----------------------
-flag:   shared
-
 #if Windows? [
-	define: _CRT_SECURE_NO_WARNINGS
-	define: _USE_MATH_DEFINES
 	define: TO_WINDOWS
-	upx:    on
-	strip:  on
+	define: _CRT_SECURE_NO_WARNINGS
+	define: UNICODE
+	define: _UNICODE
+	set-env CMAKE_GEN: {-G "Visual Studio 17 2022"}
+]
+#if macOS?   [
+	define: TO_OSX
+	define: HAS_BOOL
+	set-env CMAKE_GEN: ""
 ]
 #if Linux? [
+	define: TO_LINUX
 	compiler: gcc
+	set-env CMAKE_GEN: ""
 ]
 
+define: ENDIAN_LITTLE
+;; Selects the amalgamated `rebol-extension.h` in the generated header.
+define: REB_EXT
+
+;; libwebp is built static (see `cmake-spec` below) and installed in
+;; $SISKIN_INSTALL/<arch>-static, so the extension is self-contained.
 target-x86: [
+	;- On linux needs:  sudo apt install gcc-multilib g++-multilib
 	arch: x86
-	#if Windows? [library: %build-x86/lib/]
+	flags: "-m32"
+	#if macOS?   [ fail "It is not possible to make 32bit build on macos" ]
+	#if Posix?   [ set CMAKE_ARCH: "-DCMAKE_C_FLAGS=-m32" ]
+	#if Windows? [ set CMAKE_ARCH: "-A Win32" ]
+	include: %$SISKIN_INSTALL/x86-static/include/
+	library: %$SISKIN_INSTALL/x86-static/lib/
 ]
 target-x64: [
 	arch: x64
 	defines: [
 		_FILE_OFFSET_BITS=64
-		__LP64__       ; has long (integer) 64 bits
+		__LP64__ ; has long (integer) 64 bits
 	]
-	#if macOS?   [ flag: "-arch x86_64" ]
-	#if Windows? [library: %build/lib/]
+	#if Windows? [ set CMAKE_ARCH: "-A x64" ]
+	#if Linux?   [ set CMAKE_ARCH: "" ]
+	#if macOS?   [
+		flags: ["-arch x86_64"]
+		set CMAKE_ARCH: [
+			"-DCMAKE_OSX_ARCHITECTURES=x86_64"
+			"-DCMAKE_OSX_DEPLOYMENT_TARGET=10.13"
+		]
+	]
+	include: %$SISKIN_INSTALL/x64-static/include/
+	library: %$SISKIN_INSTALL/x64-static/lib/
 ]
 target-arm64: [
 	arch: arm64
-	#if Linux? [
-		flag: "-arch arm64"
-	]
-	#if macOS? [
-		flag: "-target arm64-apple-darwin"
-	]
 	define: _FILE_OFFSET_BITS=64
-	define: __LP64__   ; has long (integer) 64 bits
+	define: __LP64__ ; has long (integer) 64 bits
 	define: __arm64__
-	#if Windows? [library: %build/lib/]
-]
-target-armv7: [
-	arch: armv7
-	flag: "-march=armv7"
+	#if Posix? [
+		#either macOS? [
+			flags: "-target arm64-apple-darwin"
+			set CMAKE_ARCH: [
+				"-DCMAKE_OSX_ARCHITECTURES=arm64"
+				"-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+			]
+		][
+			;- Needs:  sudo apt install gcc-aarch64-linux-gnu
+			set CMAKE_ARCH: [
+				"-DCMAKE_SYSTEM_NAME=Linux"
+				"-DCMAKE_SYSTEM_PROCESSOR=aarch64"
+				"-DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc"
+			]
+		]
+	]
+	#if Windows? [ set CMAKE_ARCH: "-A arm64" ]
+	include: %$SISKIN_INSTALL/arm64-static/include/
+	library: %$SISKIN_INSTALL/arm64-static/lib/
 ]
 ;----------------------------------------------------------------
 
-#if macOS? [
-	sign: on
+flags:   [-O2 shared]
+include: %src/
+
+#if Posix? [
+	cflags: [-fPIC -fno-common]
+	;; Export only RX_Init/RX_Quit/RX_Call/RX_Abi (marked with API_EXPORT).
+	flag: "-fvisibility=hidden"
 ]
-#if Linux? [
-	cflags: -fPIC
+
+#if Windows?  [
+	compiler: clang
+	flags: "-fms-runtime-lib=dll"   ;; /MD like libwebp (CMake's default); clang defaults to /MT
+	lflag: "-fuse-ld=lld"
+	upx: on
+]
+
+;- Linking the static libwebp (order matters for the GNU linker: mux first,
+;; then the libraries it depends on)
+libwebp-static: [
+	#if Posix? [
+		library: %webpmux
+		library: %webp
+		library: %sharpyuv
+		library: %m
+	]
+	#if Linux? [
+		;; GNU ld hides all symbols coming from static archives, so libwebp
+		;; cannot clash with other extensions (OpenCV bundles its own) or the host.
+		lflag: "-Wl,--exclude-libs,ALL"
+		library: %pthread
+	]
+	#if macOS? [
+		;; Export only the extension entry points.
+		lflag: "-Wl,-exported_symbol,_RX_Init -Wl,-exported_symbol,_RX_Quit -Wl,-exported_symbol,_RX_Call -Wl,-exported_symbol,_RX_Abi"
+		lflag: "-Wl,-dead_strip"
+	]
+	#if Windows? [
+		library: %libwebpmux
+		library: %libwebp
+		library: %libsharpyuv
+	]
 ]
 
 make-extension: [
-	;- extension sources are built out of the Rebol tree -------------
-	;; Selects the amalgamated `rebol-extension.h` in the generated header.
-	define: REB_EXT
-
 	;- generate the extension header, command table and README --------
 	;; Produces %src/gen-webp.h and %src/gen-webp.c from the declarative
 	;; specification, and refreshes the reference section of %README.md
 	;; from the same file.
 	do %make-extension.r3 [%src/webp.reb --readme]
-
 	files: [
 		%src/webp-ext.c
 		%src/webp-commands.c
 		%src/gen-webp.c
 	]
-	#if posix? [
-		include: %/usr/local/include/
-		library: %/usr/local/lib/
-		library: %webp
-		library: %webpmux
-		library: %sharpyuv
-	]
-	#if Windows? [
-		include: %build/include/
-		include: %libwebp/
+]
+
+cmake-spec: [
+	set-env CMAKE_COMMON: [
+		"-DCMAKE_BUILD_TYPE=Release"
+		"-DCMAKE_VERBOSE_MAKEFILE=OFF"
+		"-DBUILD_SHARED_LIBS=OFF"
+		"-DCMAKE_POSITION_INDEPENDENT_CODE=ON"   ;; the archives end up inside a shared .rebx
+	;- Only the libraries (webp, webpmux and sharpyuv) are used:
+		"-DWEBP_BUILD_ANIM_UTILS=OFF"
+		"-DWEBP_BUILD_CWEBP=OFF"
+		"-DWEBP_BUILD_DWEBP=OFF"
+		"-DWEBP_BUILD_GIF2WEBP=OFF"
+		"-DWEBP_BUILD_IMG2WEBP=OFF"
+		"-DWEBP_BUILD_VWEBP=OFF"
+		"-DWEBP_BUILD_WEBPINFO=OFF"
+		"-DWEBP_BUILD_WEBPMUX=OFF"
+		"-DWEBP_BUILD_EXTRAS=OFF"
+		"-DWEBP_BUILD_LIBWEBPMUX=ON"             ;; the animation encoder
+	;- Above defined based on target
+		"$CMAKE_ARCH"
 	]
 ]
 
-eggs: [
-	#if (find [Linux OpenBSD FreeBSD NetBSD DragonflyBSD] system/platform) [
-		"Build libwebp libraries (cmake)" [
-			name: %libwebp
-			cmd %tmp/linux/ "cmake -G ^"Unix Makefiles^" ../../libwebp/ -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++ -DCMAKE_BUILD_TYPE=Release -DINSTALL_CREATE_DISTRIB=OFF"
-			cmd %tmp/linux/ "sudo make install -j8"
-		]
+eggs: only [
+	"Cmake libwebp static - x86" [
+		name: %cmake-libwebp-static-x86
+		:target-x86 :cmake-spec
+		cmd "cmake --fresh -B $SISKIN_TEMP/libwebp-static-x86 $CMAKE_GEN -S libwebp/ $CMAKE_COMMON"
+		cmd "cmake --build    $SISKIN_TEMP/libwebp-static-x86 --config release -j 8"
+		cmd "cmake --install  $SISKIN_TEMP/libwebp-static-x86 --config release --prefix $SISKIN_INSTALL/x86-static"
 	]
+	"Cmake libwebp static - x64" [
+		name: %cmake-libwebp-static-x64
+		:target-x64 :cmake-spec
+		cmd "cmake --fresh -B $SISKIN_TEMP/libwebp-static-x64 $CMAKE_GEN -S libwebp/ $CMAKE_COMMON"
+		cmd "cmake --build    $SISKIN_TEMP/libwebp-static-x64 --config release -j 8"
+		cmd "cmake --install  $SISKIN_TEMP/libwebp-static-x64 --config release --prefix $SISKIN_INSTALL/x64-static"
+	]
+	"Cmake libwebp static - arm64" [
+		name: %cmake-libwebp-static-arm64
+		:target-arm64 :cmake-spec
+		cmd "cmake --fresh -B $SISKIN_TEMP/libwebp-static-arm64 $CMAKE_GEN -S libwebp/ $CMAKE_COMMON"
+		cmd "cmake --build    $SISKIN_TEMP/libwebp-static-arm64 --config release -j 8"
+		cmd "cmake --install  $SISKIN_TEMP/libwebp-static-arm64 --config release --prefix $SISKIN_INSTALL/arm64-static"
+	]
+
+	;- Self-contained extension (static libwebp) ----------------------------
 	#if Windows? [
-		"Build libwebp libraries (cmake) x86" [
-			name: %libwebp-x86
-			cmd %tmp/x86/ "cmake ../../libwebp/ -A Win32 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=..\..\build-x86\  -DINSTALL_CREATE_DISTRIB=OFF"
-			cmd %tmp/x86/ "cmake --build . --config release -j 8"
-			cmd %tmp/x86/ "cmake --build . --target install --config release"
-		]
-		"Build libwebp libraries (cmake) x64" [
-			name: %libwebp-x64
-			cmd %tmp/x64/ "cmake ../../libwebp/ -A x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=..\..\build\ -DINSTALL_CREATE_DISTRIB=OFF"
-			cmd %tmp/x64/ "cmake --build . --config release -j 8"
-			cmd %tmp/x64/ "cmake --build . --target install --config release"
-		]
-		"Rebol WebP extension: win32_x86" [
+		"Rebol WebP extension: windows_x86" [
 			name: %webp-windows-x86
-			:target-x86
-			:make-extension
-			library: %build-x86/lib/libwebp
-			library: %build-x86/lib/libsharpyuv
-			library: %build-x86/lib/libwebpmux
+			:make-extension :target-x86 :libwebp-static
 		]
-		"Rebol WebP extension: win32_x64" [
+		"Rebol WebP extension: windows_x64" [
 			name: %webp-windows-x64
-			:target-x64
-			:make-extension
-			library: %build/lib/libwebp
-			library: %build/lib/libsharpyuv
-			library: %build/lib/libwebpmux
+			:make-extension :target-x64 :libwebp-static
+		]
+		"Rebol WebP extension: windows_arm64" [
+			name: %webp-windows-arm64
+			:make-extension :target-arm64 :libwebp-static
 		]
 	]
 	#if macOS? [
-		"Build libwebp libraries (cmake)" [
-			name: %libwebp
-			;@@ CWEBP utility is turned off, because there is some error when it's being compiled!
-			cmd %tmp/macos/ "cmake ../../libwebp/ -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DWEBP_BUILD_CWEBP=OFF -DCMAKE_BUILD_TYPE=Release -DINSTALL_CREATE_DISTRIB=OFF"
-			cmd %tmp/macos/ "cmake --build . --config release -j 8"
-			cmd %tmp/macos/ "sudo cmake --build . --target install --config release"
-		]
 		"Rebol WebP extension: macos_x64" [
 			name: %webp-macos-x64
-			:make-extension
-			:target-x64
+			:make-extension :target-x64 :libwebp-static
 		]
 		"Rebol WebP extension: macos_arm64" [
 			name: %webp-macos-arm64
-			:make-extension
-			:target-arm64
+			:make-extension :target-arm64 :libwebp-static
 		]
 	]
 	#if Linux? [
-		"Rebol WebP extension:linux_x64" [
+		"Rebol WebP extension: linux_x86" [
+			name: %webp-linux-x86
+			:make-extension :target-x86 :libwebp-static
+		]
+		"Rebol WebP extension: linux_x64" [
 			name: %webp-linux-x64
-			:make-extension
-			:target-x64
-		]
-		"Rebol WebP extension: linux_arm64" [
-			name: %webp-linux-arm64
-			:make-extension
-			:target-arm64
-		]
-		"Rebol WebP extension: linux_armv7" [
-			name: %webp-linux-armv7
-			:make-extension
-			:target-armv7
+			:make-extension :target-x64 :libwebp-static
 		]
 	]
 ]
-
