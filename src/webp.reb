@@ -58,7 +58,8 @@ int  Webp_Init_Commands(void);
 ;; ---------------------------------------------------------------------------
 ;; Words resolved at init time through RL_MAP_WORDS.
 ;;
-;; `arg` must list the names of `config-options` below, and `preset` and
+;; `arg` must list the names of `config-options` below, `anim` the names of
+;; `anim-options`, and `preset` and
 ;; `hint` the words of `config-presets` and `image-hints` - in the same
 ;; order, because W_WEBP_PRESET_* and W_WEBP_HINT_* minus one are libwebp's
 ;; WebPPreset and WebPImageHint values.
@@ -70,6 +71,7 @@ words: [
 		partitions pass preprocessing preset psnr qmax qmin quality segments
 		sharp-yuv size sns-strength strong progress verbose
 	]
+	anim: [allow-mixed background kmax kmin loop-count minimize-size]
 	preset: [default picture photo drawing icon text]
 	hint:   [default picture photo graph]
 ]
@@ -93,6 +95,8 @@ commands: [
 	anim-encoder: [
 		"Initialize a new WebP Image Encoder"
 		size [pair!] "Size of the output"
+		/options "Encoder options (see `anim-options`)"
+		 spec [block!]
 	]
 	encode-frame: [
 		"Encode an image into a WebPAnimEncoder object"
@@ -155,6 +159,15 @@ config-options: [
     ;- Output options
     progress          logic!   "Report encoding progress"
     verbose           integer! "Verbosity level (0 = no output 3 = maximum verbosity)"
+]
+
+anim-options: [
+    allow-mixed       logic!   "Encode each frame both lossy and lossless and keep the smaller one (slower)"
+    background        tuple!   "Background color of the canvas (a hint for the viewer; default 255.255.255.255)"
+    kmax              integer! "Maximum distance between key frames (0 = no key frames inserted, 1 = all frames are key frames)"
+    kmin              integer! "Minimum distance between key frames (adjusted to kmax / 2 + 1 .. kmax - 1)"
+    loop-count        integer! "Number of times to repeat the animation (0 = infinite, the default)"
+    minimize-size     logic!   "Minimize the output size (slow); disables the key frame insertion"
 ]
 
 register-codec [

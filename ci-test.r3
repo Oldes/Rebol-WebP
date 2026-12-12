@@ -10,7 +10,8 @@ Rebol [
 			r3 ci-test.r3            ;; full run
 			r3 ci-test.r3 --quick    ;; skips the recycle loop
 
-		Writes %anim.webp and %anim-lossy.webp into the current directory,
+		Writes %anim.webp, %anim-lossy.webp and %anim-mixed.webp into the
+		current directory,
 		to be checked visually.
 
 		Exits with 1 if any assertion failed, so it can gate CI.
@@ -370,6 +371,50 @@ enc: webp/anim-encoder 32x24
 release enc
 --rejects-- "a released encoder"           [webp/encode-frame enc 0:0:0 red]
 
+;; The background colour (B,G,R,A bytes) and the loop count (16 bits, LE)
+;; of the ANIM chunk.
+anim-params: func [anim [binary!] /local pos][
+	all [
+		pos: find/tail anim #{414E494D}
+		copy/part skip pos 4 6
+	]
+]
+make-tiny: func [opts [block! none!] /local enc][
+	enc: either opts [webp/anim-encoder/options 32x24 opts][webp/anim-encoder 32x24]
+	webp/encode-frame enc 0:0:0 red
+	webp/encode-frame enc 0:0:0.5 blue
+	webp/encode-frame enc 0:0:1 none
+]
+
+--test-- "the default background is opaque white, looping forever" [
+	#{FFFFFFFF0000} = anim-params make-tiny none
+]
+--test-- "loop-count is stored" [#{FFFFFFFF0300} = anim-params make-tiny [loop-count: 3]]
+--test-- "background is stored" [#{1E140A280000} = anim-params make-tiny [background: 10.20.30.40]]
+--test-- "background without alpha is opaque" [
+	#{1E140AFF0000} = anim-params make-tiny [background: 10.20.30]
+]
+--test-- "options are resolved" [
+	n: 2
+	#{FFFFFFFF0200} = anim-params make-tiny [loop-count: n]
+]
+
+;; Every documented option is accepted with a value of its documented type -
+;; this also keeps `anim-options` in step with the words the C side knows.
+foreach [name type description] webp/anim-options [
+	value: select values type
+	--test-- ajoin ["anim option " name " is accepted"] compose/deep [
+		handle? webp/anim-encoder/options 32x24 [(to set-word! name) (value)]
+	]
+]
+--rejects-- "an unknown anim option"          [webp/anim-encoder/options 32x24 [nonsense: 1]]
+--rejects-- "an anim option of a wrong type"  [webp/anim-encoder/options 32x24 [loop-count: "3"]]
+--rejects-- "an anim option without a value"  [webp/anim-encoder/options 32x24 [loop-count]]
+--test-- "a refused anim option is an invalid-arg error" [
+	e: try [webp/anim-encoder/options 32x24 [nonsense: 1]]
+	all [error? e  e/id = 'invalid-arg]
+]
+
 ;;=============================================================================
 group "Repeated use and recycling"
 ;;=============================================================================
@@ -397,8 +442,8 @@ group "Animation for a visual check"
 ;;=============================================================================
 
 ;; Two rings of dots turning in opposite directions on a transparent
-;; background - a seamless loop, saved as %anim.webp (lossless) and
-;; %anim-lossy.webp, to be looked at in a browser.
+;; background - a seamless loop, saved as %anim.webp (lossless),
+;; %anim-lossy.webp and %anim-mixed.webp, to be looked at in a browser.
 ;;
 ;; Made with Rebol/Core image operations only: the dots are drawn pixel by
 ;; pixel once, and every frame is a copy of an empty canvas with the dots
@@ -488,8 +533,8 @@ anim-images: collect [
 ]
 first-frame: copy first anim-images
 
-make-animation: func [/local enc i][
-	enc: webp/anim-encoder anim-size
+make-animation: func [/with opts [block!] /local enc i][
+	enc: either opts [webp/anim-encoder/options anim-size opts][webp/anim-encoder anim-size]
 	i: 0
 	foreach frame anim-images [
 		webp/encode-frame enc anim-period * i / anim-frames frame
@@ -511,13 +556,20 @@ webp/config [preset: 'default]
 	any [n = anim-frames  ajoin ["got " n " frames"]]
 ]
 --test-- "the frames are not modified"    [first-frame = first anim-images]
+;; Mixed mode encodes each frame both ways and keeps the smaller one.
+webp/config [preset: 'default  quality: 75]
+--test-- "the mixed animation is made" [binary? anim-mixed: make-animation/with [allow-mixed: true]]
+webp/config [preset: 'default]
+--test-- "the mixed animation is not bigger than the lossy one" [
+	any [(length? anim-mixed) <= length? anim-lossy  ajoin ["mixed: " length? anim-mixed " lossy: " length? anim-lossy]]
+]
 
 write %anim.webp       anim
 write %anim-lossy.webp anim-lossy
-print [
-	as-yellow "Saved for a visual check:" LF
-	TAB to-local-file clean-path %anim.webp       ajoin ["(" length? anim " bytes)"] LF
-	TAB to-local-file clean-path %anim-lossy.webp ajoin ["(" length? anim-lossy " bytes)"]
+write %anim-mixed.webp anim-mixed
+print as-yellow "Saved for a visual check:"
+foreach [file data] reduce [%anim.webp anim  %anim-lossy.webp anim-lossy  %anim-mixed.webp anim-mixed][
+	print ["   " to-local-file clean-path file ajoin ["(" length? data " bytes)"]]
 ]
 
 summary

@@ -483,6 +483,56 @@ COMMAND cmd_webp_config(RXIFRM *frm, void *ctx) {
 	return RXR_TRUE;
 }
 
+// Reads the /options block of ANIM-ENCODER into `opts`.
+// Returns NULL, or the message of a refused option.
+static const char* Read_Anim_Options(REBSER *args, REBCNT index, WebPAnimEncoderOptions *opts) {
+	REBCNT tail = SERIES_TAIL(args);
+	REBCNT type, option;
+	RXIARG arg;
+
+	while (index < tail) {
+		if (!Fetch_Word(args, index++, Webp_anim_words, &option)) return ERR_UNKNOWN_OPTION;
+		type = RL_GET_VALUE_RESOLVED(args, index++, &arg);
+
+		switch (option) {
+		case W_WEBP_ANIM_ALLOW_MIXED:
+			if (type != RXT_LOGIC) return ERR_INVALID_VALUE;
+			opts->allow_mixed = arg.int32a;
+			break;
+		case W_WEBP_ANIM_MINIMIZE_SIZE:
+			if (type != RXT_LOGIC) return ERR_INVALID_VALUE;
+			opts->minimize_size = arg.int32a;
+			break;
+		case W_WEBP_ANIM_KMIN:
+			if (type != RXT_INTEGER) return ERR_INVALID_VALUE;
+			opts->kmin = (int)MIN(MAX(0, arg.int64), MAX_I32);
+			break;
+		case W_WEBP_ANIM_KMAX:
+			if (type != RXT_INTEGER) return ERR_INVALID_VALUE;
+			opts->kmax = (int)MIN(MAX(0, arg.int64), MAX_I32);
+			break;
+		case W_WEBP_ANIM_LOOP_COUNT:
+			// Stored in 16 bits of the ANIM chunk.
+			if (type != RXT_INTEGER) return ERR_INVALID_VALUE;
+			opts->anim_params.loop_count = (int)MIN(MAX(0, arg.int64), 65535);
+			break;
+		case W_WEBP_ANIM_BACKGROUND:
+			// 0xAARRGGBB like the `argb` pixels (and like libwebp's own
+			// gif2webp makes it - the bit layout in the comment of mux.h
+			// does not match the B,G,R,A bytes the container spec defines).
+			// A tuple without alpha is opaque.
+			if (type != RXT_TUPLE) return ERR_INVALID_VALUE;
+			opts->anim_params.bgcolor =
+				  (uint32_t)(arg.tuple_len > 3 ? arg.tuple_bytes[3] : 255) << 24
+				| (uint32_t)arg.tuple_bytes[0] << 16
+				| (uint32_t)arg.tuple_bytes[1] << 8
+				| (uint32_t)arg.tuple_bytes[2];
+			break;
+		}
+	}
+	return NULL;
+}
+
 COMMAND cmd_webp_anim_encoder(RXIFRM *frm, void *ctx) {
 	REBHOB *hob;
 	WebPAnimEncoderOptions enc_options;
@@ -492,6 +542,11 @@ COMMAND cmd_webp_anim_encoder(RXIFRM *frm, void *ctx) {
 
 	if (!WebPAnimEncoderOptionsInit(&enc_options))
 		return Return_Codec_Error(frm, "WebPAnimEncoderOptionsInit failed");
+
+	if (RXA_REF(frm, 2)) {
+		const char *error = Read_Anim_Options(RXA_SERIES(frm, 3), RXA_INDEX(frm, 3), &enc_options);
+		if (error) RETURN_BAD_ARGS(error);
+	}
 
 	enc = WebPAnimEncoderNew(width, height, &enc_options);
 	if (!enc) return Return_Codec_Error(frm, "WebPAnimEncoderNew failed (invalid size?)");
