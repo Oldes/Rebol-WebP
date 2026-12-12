@@ -69,13 +69,20 @@ target-armv7: [
 ]
 
 make-extension: [
-	;- generate main extension header --------------------------------
-	do %src/webp-rebol-extension.r3 
+	;- extension sources are built out of the Rebol tree -------------
+	;; Selects the amalgamated `rebol-extension.h` in the generated header.
+	define: REB_EXT
+
+	;- generate the extension header, command table and README --------
+	;; Produces %src/gen-webp.h and %src/gen-webp.c from the declarative
+	;; specification, and refreshes the reference section of %README.md
+	;; from the same file.
+	do %make-extension.r3 [%src/webp.reb --readme]
 
 	files: [
+		%src/webp-ext.c
 		%src/webp-commands.c
-		%src/webp-commands-table.c
-		%src/webp-rebol-extension.c
+		%src/gen-webp.c
 	]
 	#if posix? [
 		include: %/usr/local/include/

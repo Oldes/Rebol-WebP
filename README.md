@@ -3,7 +3,7 @@
 
 # Rebol/WebP
 
-WebP extension for [Rebol3](https://github.com/Oldes/Rebol3) (version 3.14.1 and higher)
+WebP extension for [Rebol3](https://github.com/Oldes/Rebol3) (version 3.22.5 and higher)
 
 ## Usage
 ```rebol
@@ -77,7 +77,7 @@ config-options: [
     filter-sharpness  integer! "Range: [0 = off .. 7 = least sharp]"
     filter-strength   integer! "Range: [0 = off .. 100 = strongest]"
     hint              word!    "Hint for image type (lossless only for now)"
-    lossless          logic!   "Lossless encoding"
+    lossless          logic!   "Lossless encoding (an integer 0..9 selects a lossless preset)"
     low-memory        logic!   "If set, reduce memory usage (but increase CPU use)"
     method            integer! "Quality/speed trade-off (0=fast, 6=slower-better)"
     multi-threaded    logic!   "Try and use multi-threaded encoding"
@@ -90,15 +90,27 @@ config-options: [
     psnr              number!  "If non-zero, specifies the minimal distortion to try to achieve. Takes precedence over target_size."
     qmax              integer! "Maximum permissible quality factor"
     qmin              integer! "Minimum permissible quality factor"
-    quality           number!  "Between 0 and 100"
+    quality           number!  "Between 0 and 100 (or 0% .. 100%)"
     segments          integer! "Maximum number of segments to use, in [1..4]"
     sharp-yuv         logic!   "If needed, use sharp (and slow) RGB->YUV conversion"
     size              integer! "If non-zero, set the desired target size in bytes. Takes precedence over the 'compression' parameter."
     sns-strength      integer! "Spatial Noise Shaping. 0=off, 100=maximum."
     strong            logic!   "Filtering type (only used if filter-strength > 0 or autofilter > 0)"
-    
+
     ;- Output options
     progress          logic!   "Report encoding progress"
     verbose           integer! "Verbosity level (0 = no output 3 = maximum verbosity)"
+]
+
+register-codec [
+	name:  'webp
+	type:  'image
+	title: "Google's image file format with lossless and lossy compression"
+	suffixes: [%.webp]
+	;; Through the module, as `decode` and `encode` here are the codec's own
+	;; fields, not the commands.
+	decode:  func [data [binary!]][system/modules/webp/decode data]
+	encode:  func [data [image! ]][system/modules/webp/encode data]
+	identify: func [data [binary!]][parse data [#{52494646} 4 skip #{57454250} to end]]
 ]
 ```
