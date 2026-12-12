@@ -95,7 +95,7 @@ static int Import_Image(RXIFRM *frm, int n, WebPPicture *pic, REBOOL copy) {
 		if (!WebPPictureAlloc(pic)) return FALSE;
 		memcpy(pic->argb, SERIES_DATA((REBSER *)RXA_IMAGE(frm, n)),
 			(size_t)pic->width * pic->height * 4);
-		WebPBlendAlpha(pic, background_color);
+		if (blend_alpha) WebPBlendAlpha(pic, background_color);
 	} else {
 		pic->argb        = (uint32_t*)SERIES_DATA((REBSER *)RXA_IMAGE(frm, n));
 		pic->argb_stride = pic->width;
