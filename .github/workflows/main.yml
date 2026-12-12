@@ -6,120 +6,214 @@ on:
     paths:
       - src/**
       - ci-test.r3
+      - make-extension.r3
       - Rebol-WebP.nest
 
   pull_request:
     branches: [ master ]
+
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: true
+    runs-on: windows-2022
+
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.17.0
+      uses: oldes/install-siskin@v0.23.6
 
-    - name: Build WebP libraries
-      run: ./siskin Rebol-WebP.nest libwebp-x64
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: Cache libwebp install
+      id: libwebp
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: libwebp-1.5.0-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-WebP.nest') }}
+
+    - name: Build libwebp static libraries
+      if: steps.libwebp.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-WebP.nest cmake-libwebp-static-x64
 
     - name: Build 64bit Rebol WebP extension
-      run: ./siskin Rebol-WebP.nest -o ./build/webp-windows-x64.rebx --msvc webp-windows-x64
-
-    - name: Install Rebol for extension test
-      uses: oldes/install-rebol@v3.17.0
-      with:
-        product: Bulk # used `resize` in tests
+      run: ./siskin Rebol-WebP.nest -o ${{ env.REBOL_MODULES_DIR }}/webp-windows-x64.rebx --msvc webp-windows-x64
 
     - name: Test extension
-      run:  ./rebol3.exe ci-test.r3
+      run:  ./siskin --script ci-test.r3
 
-    ###############################################################################
-    # Collecting build artifacts...
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v6
       with:
         name: Rebol-WebP-Windows-${{github.run_id}}
-        path: ./build/*.rebx
+        path: ${{ env.REBOL_MODULES_DIR }}/*.rebx
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-WebP-Windows-animations-${{github.run_id}}
+        path: ./anim*.webp
 
   linux:
     strategy:
       fail-fast: true
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-latest
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.17.0
+      uses: oldes/install-siskin@v0.23.6
 
-    - name: Build and install WebP libraries
-      run: ./siskin Rebol-WebP.nest libwebp
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: Cache libwebp install
+      id: libwebp
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: libwebp-1.5.0-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-WebP.nest') }}
+
+    - name: Build libwebp static libraries
+      if: steps.libwebp.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-WebP.nest cmake-libwebp-static-x64
 
     - name: Build 64bit Rebol WebP extension
-      run: ./siskin Rebol-WebP.nest -o ./build/webp-linux-x64.rebx webp-linux-x64
-
-    - name: Setup library location
-      run: |
-        sudo ldconfig /usr/local/lib
-        sudo ldconfig -v
-        ldd -v ./build/webp-linux-x64.rebx
-
-    - name: Install Rebol for extension test
-      uses: oldes/install-rebol@v3.17.0
-      with:
-        product: Bulk # used `resize` in tests
+      run: ./siskin Rebol-WebP.nest --gzip -o ${{ env.REBOL_MODULES_DIR }}/webp-linux-x64.rebx webp-linux-x64
 
     - name: Test extension
-      run:  ./rebol3 ci-test.r3
+      run:  ./siskin --script ci-test.r3
 
-    ###############################################################################
-    # Collecting build artifacts...
-
-    - name: Compress Rebol/WebP extension
-      run:  gzip -9 ./build/webp-linux-x64.rebx
-
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v6
       with:
         name: Rebol-WebP-Linux-${{github.run_id}}
-        path: ./build/*
+        path: ${{ env.REBOL_MODULES_DIR }}/*.rebx.gz
 
-  macos:
-    strategy:
-      fail-fast: true
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-WebP-Linux-animations-${{github.run_id}}
+        path: ./anim*.webp
+
+########################################################################
+####### Build macOS only on manual request                         #####
+####### - it's slow and often not available on Github              #####
+########################################################################
+  macos-x64:
+    if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
     runs-on: macos-latest
-
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
-    - name: Install Siskin Builder
-      uses: oldes/install-siskin@v0.17.0
+    - name: Install Siskin Builder (arm)
+      uses: oldes/install-siskin@v0.23.6
+      with:
+        arch: aarch64
 
-    - name: Build and install WebP libraries
-      run: ./siskin Rebol-WebP.nest libwebp
+    - name: Install Siskin Builder (x64)
+      uses: oldes/install-siskin@v0.23.6
+      with:
+        arch: x86_64
+        name: siskin-x64
+
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: Cache libwebp install
+      id: libwebp
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: libwebp-1.5.0-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-WebP.nest') }}
+
+    - name: Build libwebp static libraries
+      if: steps.libwebp.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-WebP.nest cmake-libwebp-static-x64
 
     - name: Build 64bit Rebol WebP extension
-      run: ./siskin Rebol-WebP.nest -o ./build/webp-macos-x64.rebx webp-macos-x64
-
-    - name: Install Rebol for extension test
-      uses: oldes/install-rebol@v3.17.0
-      with:
-        product: Bulk # used `resize` in tests
+      run: ./siskin Rebol-WebP.nest --gzip -o ${{ env.REBOL_MODULES_DIR }}/webp-macos-x64.rebx webp-macos-x64
 
     - name: Test extension
-      run:  ./rebol3 ci-test.r3
+      run:  ./siskin-x64 --script ci-test.r3
 
-    ###############################################################################
-    # Collecting build artifacts...
-
-    - name: Compress Rebol/WebP extension
-      run:  gzip -9 ./build/webp-macos-x64.rebx
-
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v6
       with:
-        name: Rebol-WebP-macOS-${{github.run_id}}
-        path: ./build/*
+        name: Rebol-WebP-macos-intel-${{github.run_id}}
+        path: ${{ env.REBOL_MODULES_DIR }}/*.rebx.gz
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-WebP-macos-intel-animations-${{github.run_id}}
+        path: ./anim*.webp
+
+  macos-arm:
+    if: github.event_name == 'workflow_dispatch' || github.run_attempt > 1
+    runs-on: macos-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v5
+
+    - name: Install Siskin Builder
+      uses: oldes/install-siskin@v0.23.6
+      with:
+        arch: aarch64
+
+    - name: Set Siskin locations
+      shell: bash
+      run: |
+        tee -a "$GITHUB_ENV" <<EOF
+        SISKIN_TEMP=$RUNNER_TEMP/siskin
+        SISKIN_INSTALL=$GITHUB_WORKSPACE/deps
+        REBOL_MODULES_DIR=$GITHUB_WORKSPACE/build
+        EOF
+
+    - name: Cache libwebp install
+      id: libwebp
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.SISKIN_INSTALL }}
+        key: libwebp-1.5.0-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Rebol-WebP.nest') }}
+
+    - name: Build libwebp static libraries
+      if: steps.libwebp.outputs.cache-hit != 'true'
+      run: ./siskin Rebol-WebP.nest cmake-libwebp-static-arm64
+
+    - name: Build 64bit Rebol WebP extension
+      run: ./siskin Rebol-WebP.nest --gzip -o ${{ env.REBOL_MODULES_DIR }}/webp-macos-arm64.rebx webp-macos-arm64
+
+    - name: Test extension
+      run:  ./siskin --script ci-test.r3
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-WebP-macos-arm-${{github.run_id}}
+        path: ${{ env.REBOL_MODULES_DIR }}/*.rebx.gz
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Rebol-WebP-macos-arm-animations-${{github.run_id}}
+        path: ./anim*.webp
