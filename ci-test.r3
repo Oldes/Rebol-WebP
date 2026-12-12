@@ -8,7 +8,10 @@ Rebol [
 
 		Usage:
 			r3 ci-test.r3            ;; full run
-			r3 ci-test.r3 --quick    ;; skips the recycle loop and the drawing
+			r3 ci-test.r3 --quick    ;; skips the recycle loop
+
+		Writes %anim.webp and %anim-lossy.webp into the current directory,
+		to be checked visually.
 
 		Exits with 1 if any assertion failed, so it can gate CI.
 	}
@@ -123,7 +126,7 @@ summary: does [
 ;;=============================================================================
 
 args: system/options/args
-quick?: did find args "--quick" ;; skip the recycle loop and the drawing
+quick?: did find args "--quick" ;; skip the recycle loop
 
 ;; A 64x48 gradient. The first 16 columns are fully transparent, the next 16
 ;; half transparent, the rest opaque - so the alpha plane is not trivial, and
@@ -199,6 +202,9 @@ webp/config [exact: false]
 --test-- "lossless encoding without exact keeps the source image" [
 	webp/encode img
 	img = orig
+]
+--test-- "lossless encoding without exact keeps the alpha" [
+	not opaque? webp/decode webp/encode img
 ]
 --test-- "lossless encoding without exact drops the hidden colour" [
 	img <> webp/decode webp/encode img
@@ -387,53 +393,131 @@ either quick? [
 ]
 
 ;;=============================================================================
-group "Drawing"
+group "Animation for a visual check"
 ;;=============================================================================
 
-;; Draws an animation with the Blend2D extension, which is not available on
-;; all platforms, from %fish.png.
-test-animation: function [][
-	random/seed 2
-	size: 480x480 ;; output size
-	center: size / 2
+;; Two rings of dots turning in opposite directions on a transparent
+;; background - a seamless loop, saved as %anim.webp (lossless) and
+;; %anim-lossy.webp, to be looked at in a browser.
+;;
+;; Made with Rebol/Core image operations only: the dots are drawn pixel by
+;; pixel once, and every frame is a copy of an empty canvas with the dots
+;; put in with `change`. That replaces the pixels instead of blending them,
+;; so the dots are spaced not to overlap.
 
-	enc: webp/anim-encoder size
-	webp/config [lossless: 6]
+anim-size:   160x160
+anim-frames: 48
+anim-period: 0:0:2
 
-	img: make image! size
-	fish: premultiply load %fish.png
-	fish-size: fish/size
-
-	frame-time: 0:0:0
-	background: 255.255.255
-	offset: center - (fish-size / 2) - 25x25
-
-	loop 30 [
-		pos: offset + random 50x50
-		draw img [
-			fill :background fill-all
-			image :fish :pos
-		]
-		webp/encode-frame enc frame-time img
-		frame-time: frame-time + 0.1
-	]
-	write %anim.webp webp/encode-frame enc frame-time none
+;; A colour of the rainbow, for a hue from 0.0 to 1.0.
+hue-color: func [hue [decimal!] /local a][
+	a: hue * 2.0 * pi
+	as-color
+		to integer! 127.5 + (127.5 * cos a)
+		to integer! 127.5 + (127.5 * cos a - (2.0 * pi / 3.0))
+		to integer! 127.5 + (127.5 * cos a + (2.0 * pi / 3.0))
 ]
 
-case [
-	quick? [
-		--skip-- "fish animation (--quick)"
+;; A round dot with an antialiased edge, its opacity scaled by `opacity`.
+make-dot: function [radius [integer!] color [tuple!] opacity [decimal!]][
+	size:  2 * radius + 2
+	dot:   make image! reduce [as-pair size size color]
+	alpha: make binary! size * size
+	c: (size - 1) / 2.0
+	repeat y size [
+		repeat x size [
+			dx: x - 1 - c
+			dy: y - 1 - c
+			a: radius + 0.5 - square-root (dx * dx) + (dy * dy)
+			append alpha to integer! 255.0 * opacity * max 0.0 min 1.0 a
+		]
 	]
-	not exists? %fish.png [
-		--skip-- "fish animation (no fish.png)"
+	dot/alpha: alpha
+	dot
+]
+
+;; A ring of `count` dots, getting smaller and fainter towards its tail.
+make-ring: function [count [integer!] radius [integer!] max-dot [integer!] hue [decimal!]][
+	dots: copy []
+	repeat k count [
+		f: (k - 1) / to decimal! count
+		append dots make-dot
+			max 3 to integer! max-dot * (1.0 - (0.65 * f))
+			hue-color hue + (0.5 * f)
+			1.0 - (0.7 * f)
 	]
-	error? try [import blend2d][
-		--skip-- "fish animation (no Blend2D extension)"
+	reduce [radius dots]
+]
+
+;; Outer ring: 8 dots 56px from the centre, at least 42px apart, so the
+;; largest dot (30px) never touches its neighbour. Inner ring: 6 dots 26px
+;; from the centre, 26px apart, dots of at most 18px.
+outer-ring: make-ring 8 56 14 0.0
+inner-ring: make-ring 6 26  8 0.5
+
+blank: make image! anim-size
+blank/alpha: append/dup make binary! 25600 0 25600   ;; fully transparent
+
+put-ring: func [frame [image!] ring [block!] angle [decimal!] /local radius dots n center step a dot pos][
+	radius: ring/1
+	dots:   ring/2
+	n:      length? dots
+	center: anim-size / 2
+	step:   2.0 * pi / n
+	;; tail first, so the head is put in last
+	repeat k n [
+		dot: pick dots n + 1 - k
+		a:   angle - (step * (n - k))
+		pos: center + as-pair
+			to integer! radius * cos a
+			to integer! radius * sin a
+		change atz frame pos - (dot/size / 2) dot
 	]
-	true [
-		--test-- "fish animation" [file? test-animation]
-		webp/config [preset: 'default]
+]
+
+;; One full turn per loop: the last timestamp is the period, so the first
+;; frame follows the last one without a jump.
+anim-images: collect [
+	repeat i anim-frames [
+		t: 2.0 * pi * (i - 1) / anim-frames
+		frame: copy blank
+		put-ring frame outer-ring t
+		put-ring frame inner-ring negate t
+		keep frame
 	]
+]
+first-frame: copy first anim-images
+
+make-animation: func [/local enc i][
+	enc: webp/anim-encoder anim-size
+	i: 0
+	foreach frame anim-images [
+		webp/encode-frame enc anim-period * i / anim-frames frame
+		i: i + 1
+	]
+	webp/encode-frame enc anim-period none
+]
+
+webp/config [preset: 'default  lossless: true]
+--test-- "the lossless animation is made"   [binary? anim: make-animation]
+webp/config [preset: 'default  quality: 75]
+--test-- "the lossy animation is made"      [binary? anim-lossy: make-animation]
+webp/config [preset: 'default]
+
+--test-- "the animation is identified as WebP"  [system/codecs/webp/identify anim]
+--test-- "the animation has a frame per image" [
+	n: 0  pos: anim
+	while [pos: find/tail pos #{414E4D46}][n: n + 1]  ;; ANMF chunks
+	any [n = anim-frames  ajoin ["got " n " frames"]]
+]
+--test-- "the frames are not modified"    [first-frame = first anim-images]
+
+write %anim.webp       anim
+write %anim-lossy.webp anim-lossy
+print [
+	as-yellow "Saved for a visual check:" LF
+	TAB to-local-file clean-path %anim.webp       ajoin ["(" length? anim " bytes)"] LF
+	TAB to-local-file clean-path %anim-lossy.webp ajoin ["(" length? anim-lossy " bytes)"]
 ]
 
 summary
