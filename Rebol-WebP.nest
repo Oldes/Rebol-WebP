@@ -198,35 +198,35 @@ eggs: only [
 	;- Self-contained extension (static libwebp) ----------------------------
 	#if Windows? [
 		"Rebol WebP extension: windows_x86" [
-			name: %webp-windows-x86
+			name: %webp-windows-x86.rebx
 			:make-extension :target-x86 :libwebp-static
 		]
 		"Rebol WebP extension: windows_x64" [
-			name: %webp-windows-x64
+			name: %webp-windows-x64.rebx
 			:make-extension :target-x64 :libwebp-static
 		]
 		"Rebol WebP extension: windows_arm64" [
-			name: %webp-windows-arm64
+			name: %webp-windows-arm64.rebx
 			:make-extension :target-arm64 :libwebp-static
 		]
 	]
 	#if macOS? [
 		"Rebol WebP extension: macos_x64" [
-			name: %webp-macos-x64
+			name: %webp-macos-x64.rebx
 			:make-extension :target-x64 :libwebp-static
 		]
 		"Rebol WebP extension: macos_arm64" [
-			name: %webp-macos-arm64
+			name: %webp-macos-arm64.rebx
 			:make-extension :target-arm64 :libwebp-static
 		]
 	]
 	#if Linux? [
 		"Rebol WebP extension: linux_x86" [
-			name: %webp-linux-x86
+			name: %webp-linux-x86.rebx
 			:make-extension :target-x86 :libwebp-static
 		]
 		"Rebol WebP extension: linux_x64" [
-			name: %webp-linux-x64
+			name: %webp-linux-x64.rebx
 			:make-extension :target-x64 :libwebp-static
 		]
 	]
