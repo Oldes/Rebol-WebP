@@ -5,7 +5,7 @@ Rebol [
 name: "Rebol-WebP CI"
 nest: %Rebol-WebP.nest
 on: [
-	push pull_request [branches: [main]]
+	push pull_request [branches: [master]]
 ]
 jobs: [
 	windows [runs-on: windows-2022 arch: [x64 x86 arm64]]
